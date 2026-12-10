@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         Cookie Clicker Autoplayer
+// @name         AutoBaker
 // @namespace    cc-autoplayer
 // @version      2.2.1
 // @description  Plays Cookie Clicker through normal game actions
@@ -19,6 +19,9 @@
     firstAscend: 440,     // prestige levels before the first ascension
     ascendRatio: 1.0,     // later: ascend when the gain >= current prestige * ratio
     market: true, garden: true, grimoire: true, pantheon: true, ascend: true,
+    lumpReserve: 100,        // keep this many lumps after unlocking the minigames
+    spendLumps: true,        // use surplus for occasional minigame refills and Sugar frenzy
+    huntShiny: true,         // cycle ordinary wrinklers when full until a shiny appears
   };
 
   let paused = false, G, ascending = false, leaving = false, bestRate = 0, lateDone = false;
@@ -29,6 +32,16 @@
   const confirmPrompt = () => { if (G.promptOn) G.ConfirmPrompt(); };
   const inStore = n => G.UpgradesInStore.indexOf(up(n)) !== -1;
   const buyToggle = n => inStore(n) && up(n).getPrice() <= G.cookies && (up(n).buy(1), true);
+
+  // Never spend the Sugar baking reserve on discretionary lump purchases.
+  const canSpendLumps = amount => CFG.spendLumps && G.canLumps() && !born() &&
+    !G.promptOn && G.lumps - amount >= CFG.lumpReserve;
+  function refill(M) {
+    if (!canSpendLumps(1) || !G.canRefillLump() || !M.lumpRefill) return false;
+    M.lumpRefill.click();
+    confirmPrompt();
+    return true;
+  }
 
   // Challenge-run restrictions (only in "Born again" runs)
   const born = () => G.ascensionMode === 1;
@@ -56,10 +69,15 @@
     else if (!won('Tabloid addiction')) G.tickerL.click();
     // Wrinklers: same damage a mouse click does
     const live = G.wrinklers.filter(w => w.phase === 2);
-    const wantPop = leaving ||
+    const shiny = live.find(w => w.type === 1);
+    const hunt = CFG.huntShiny && !won('Last Chance to See');
+    const wantPop = leaving || (hunt && (shiny || live.length >= G.getWrinklersMax())) ||
       (G.season === 'halloween' && missing(G.halloweenDrops)) ||
       (!won('Moistburster') && live.length >= G.getWrinklersMax());
-    if (wantPop && live.length) live[0].hp -= 0.75;
+    if (wantPop && live.length) {
+      const target = (hunt && shiny) || live.find(w => w.type !== 1) || live[0];
+      target.hp -= 0.75;
+    }
   }
 
   // ---------- buying: exact marginal value ----------
@@ -192,6 +210,13 @@
       G.UpgradeSanta(); G.ToggleSpecialMenu(0);
     }
     if (!has('A crumbly egg')) return;
+    // Pet through the game's own special-menu action; do not interrupt an open menu.
+    const drops = ['Dragon scale', 'Dragon claw', 'Dragon fang', 'Dragon teddy bear'];
+    if (has('Pet the dragon') && G.dragonLevel >= 8 && !G.specialTab &&
+        drops.some(n => up(n) && !up(n).unlocked)) {
+      G.specialTab = 'dragon'; G.ToggleSpecialMenu(1);
+      G.ClickSpecialPic(); G.ToggleSpecialMenu(0);
+    }
     const lv = G.dragonLevels[G.dragonLevel];
     if (G.dragonLevel < G.dragonLevels.length - 1 && lv.cost()) {
       G.UpgradeDragon(); G.ToggleSpecialMenu(0);
@@ -217,15 +242,25 @@
   function lumps() {
     if (!G.canLumps()) return;
     const age = Date.now() - G.lumpT;
-    if (age >= G.lumpRipeAge || (age >= G.lumpMatureAge && !won('Hand-picked'))) G.clickLump();
+    if (age >= G.lumpRipeAge) G.clickLump();
 
     const order = [['Wizard tower', 1], ['Temple', 1], ['Farm', 1], ['Bank', 1], ['Farm', 9], ['Cursor', 12]];
     for (const o of G.ObjectsById) order.push([o.name, 10]);
     order.push(['Cursor', 20]);
     for (const o of G.ObjectsById) order.push([o.name, 20]);
     const t = order.find(([n, lv]) => G.Objects[n].level < lv);
-    if (t && G.lumps >= G.Objects[t[0]].level + 1 && G.Objects[t[0]].amount > 0) {
-      G.Objects[t[0]].levelUp(); confirmPrompt();
+    if (t && !G.promptOn && G.Objects[t[0]].amount > 0) {
+      const cost = G.Objects[t[0]].level + 1;
+      // Unlock each minigame first; thereafter preserve the Sugar baking bank.
+      const unlock = ['Wizard tower', 'Temple', 'Farm', 'Bank'].includes(t[0]) && G.Objects[t[0]].level === 0;
+      if (G.lumps >= cost && (unlock || G.lumps - cost >= CFG.lumpReserve)) {
+        G.Objects[t[0]].levelUp(); confirmPrompt();
+      }
+    }
+    if (canSpendLumps(1) && inStore('Sugar frenzy') && !G.hasBuff('Sugar frenzy') &&
+        Object.values(G.buffs).some(b => b.multClick > 1)) {
+      up('Sugar frenzy').buy(); // no bypass: let the game charge the lump
+      confirmPrompt();
     }
   }
 
@@ -264,7 +299,11 @@
     const M = mg('Wizard tower');
     if (!M || !CFG.grimoire || G.shimmerTypes.golden.n > 0) return;
     const fate = M.spells['hand of fate'], burn = M.spells["haggler's charm"];
-    if (M.magic < M.getSpellCost(fate)) return;
+    if (M.magic < M.getSpellCost(fate)) {
+      // Refill only during an active click combo, not for routine casting.
+      if (Object.values(G.buffs).some(b => b.multClick > 1 && b.time / G.fps > 5)) refill(M);
+      if (M.magic < M.getSpellCost(fate)) return;
+    }
     const next = predictFate(M, fate);
     const buffs = Object.values(G.buffs);
     const cpsBuff = buffs.some(b => b.multCpS > 1 && b.time / G.fps > 3);
@@ -280,11 +319,15 @@
 
   function pantheon() {
     const M = mg('Temple');
-    if (!M || !CFG.pantheon || M.swaps < 1) return;
+    if (!M || !CFG.pantheon) return;
     const want = ['ruin', 'mother', 'labor'];
     for (let slot = 0; slot < 3; slot++) {
       const god = M.gods[want[slot]];
       if (god && M.slot[slot] !== god.id) {
+        if (M.swaps < 1) {
+          if (G.hasBuff('Click frenzy') || G.hasBuff('Dragonflight')) refill(M);
+          if (M.swaps < 1) return;
+        }
         M.dragGod(god); M.hoverSlot(slot); M.dropGod(); M.hoverSlot(-1);
         return;
       }
@@ -348,6 +391,17 @@
       return r % 2 === 1 || (open.length <= 4 && r === 0) ? (x % 2 ? b : a) : null;
     };
 
+    // A surplus lump can accelerate breeding when both parents are mature and
+    // there is room for a mutation. The game enforces the shared refill cooldown.
+    if (target && !M.freeze && open.some(([x, y]) => !M.plot[y][x][0])) {
+      const matureKeys = new Set(open.map(([x, y]) => {
+        const [id, age] = M.plot[y][x];
+        const plant = id && M.plantsById[id - 1];
+        return plant && age >= plant.mature ? plant.key : null;
+      }));
+      if (RECIPES[target].every(key => matureKeys.has(key))) refill(M);
+    }
+
     for (const [x, y] of open) {
       const [id, age] = M.plot[y][x];
       const want = wanted(x, y);
@@ -383,6 +437,19 @@
   }
 
   // ---------- ascension ----------
+  const rateKey = 'autobaker.ascensionRate';
+  function loadRate() {
+    try {
+      const state = JSON.parse(localStorage.getItem(rateKey));
+      if (state && state.startDate === G.startDate && state.resets === G.resets &&
+          Number.isFinite(state.bestRate) && state.bestRate >= 0) bestRate = state.bestRate;
+    } catch (e) { /* Storage can be unavailable or contain invalid data. */ }
+  }
+  function saveRate() {
+    try { localStorage.setItem(rateKey, JSON.stringify({ startDate: G.startDate, resets: G.resets, bestRate })); }
+    catch (e) { /* Continue without persistence if storage is unavailable. */ }
+  }
+
   function checkAscend() {
     if (!CFG.ascend || ascending || G.OnAscend || G.AscendTimer > 0) return;
     if (born()) {
@@ -396,7 +463,7 @@
     const gain = Math.floor(G.HowMuchPrestige(G.cookiesReset + G.cookiesEarned)) - G.prestige;
     const goal = G.prestige ? Math.max(G.prestige * 0.2, 100) : CFG.firstAscend;
     const rate = gain / ((Date.now() - G.startDate) / 3600e3 + 0.5);
-    bestRate = Math.max(bestRate, rate);
+    if (rate > bestRate) { bestRate = rate; saveRate(); }
     const peaked = !G.prestige || rate < bestRate * 0.9 || gain >= G.prestige * 2;
     if (leaving || (gain >= goal && peaked && !Object.keys(G.buffs).length)) doAscend();
   }
@@ -404,7 +471,7 @@
   function doAscend() {
     leaving = true; // pop wrinklers first so their cookies count
     if (G.wrinklers.some(w => w.phase === 2)) return;
-    leaving = false; bestRate = 0; ascending = true; plan = [];
+    leaving = false; bestRate = 0; saveRate(); ascending = true; plan = [];
     buyToggle('Chocolate egg');
     G.Ascend(1);
   }
@@ -415,22 +482,29 @@
     'Sugar baking', 'Unholy bait', 'Sacrilegious corruption', 'Permanent upgrade slot II'];
 
   function fillSlots() {
+    if (G.promptOn) return;
     const used = G.permanentUpgrades;
     const roman = ['I', 'II', 'III', 'IV', 'V'];
-    const pick = Object.values(G.UpgradesById)
-      .filter(u => u.bought && (u.pool === '' || u.pool === 'cookie') && !used.includes(u.id))
-      .sort((a, b) => (b.name.startsWith('Kitten') - a.name.startsWith('Kitten')) || b.basePrice - a.basePrice);
+    const rank = (a, b) => (b.name.startsWith('Kitten') - a.name.startsWith('Kitten')) || b.basePrice - a.basePrice;
+    // Include current assignments in the ranking, even if not purchased this run.
+    const candidates = Object.values(G.UpgradesById)
+      .filter(u => u && !u.noPerm && (u.pool === '' || u.pool === 'cookie') &&
+        ((u.bought && u.unlocked) || used.includes(u.id)))
+      .sort(rank);
     for (let i = 0; i < 5; i++) {
-      if (!has('Permanent upgrade slot ' + roman[i]) || used[i] !== -1 || !pick.length) continue;
+      if (!has('Permanent upgrade slot ' + roman[i])) continue;
+      const current = G.UpgradesById[used[i]];
+      const best = candidates.find(u => !used.includes(u.id) && u.bought && u.unlocked);
+      if (!best || (current && rank(best, current) >= 0)) continue;
       G.AssignPermanentSlot(i);
-      G.PutUpgradeInPermanentSlot(pick.shift().id, i);
+      G.PutUpgradeInPermanentSlot(best.id, i);
       confirmPrompt();
     }
   }
 
   function heaven() {
-    if (!G.OnAscend) return;
-    const list = G.PrestigeUpgrades.filter(u => !u.bought && u.parents.every(p => p === -1 || p.bought))
+    if (!G.OnAscend || G.promptOn) return;
+    const list = G.PrestigeUpgrades.filter(u => !u.bought && (!u.showIf || u.showIf()) && u.parents.every(p => p === -1 || p.bought))
       .sort((a, b) => a.getPrice() - b.getPrice());
     const affordable = list.filter(u => u.getPrice() <= G.heavenlyChips);
     const next = affordable.find(u => PRIORITY.includes(u.name)) || affordable[0];
@@ -499,6 +573,7 @@
     if (window.Game && window.Game.ready && window.Game.T > 30) {
       clearInterval(wait);
       G = window.Game;
+      loadRate();
       start();
     }
   }, 500);
