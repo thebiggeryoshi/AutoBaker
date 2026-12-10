@@ -5,13 +5,13 @@ const test = require('node:test');
 
 const source = fs.readFileSync('autobaker-beta.user.js', 'utf8').replace(
   '  const wait = setInterval(() => {',
-  '  globalThis.bot = { CFG, defaults, validSetting, loadSettings, saveSettings, setSetting, click, popThings, checkAscend, setGame: g => G = g, setBestRate: n => bestRate = n };\n  const wait = setInterval(() => {'
+  '  globalThis.bot = { CFG, defaults, validSetting, loadSettings, saveSettings, setSetting, click, popThings, checkAscend, market, lumps, setGame: g => G = g, setBestRate: n => bestRate = n };\n  const wait = setInterval(() => {'
 );
 function setup(saved, game = {}) {
   const data = new Map();
   if (saved !== undefined) data.set('autobaker.beta.settings.v1', saved);
   const localStorage = { getItem: key => data.get(key) || null, setItem: (key, value) => data.set(key, value) };
-  const context = { setInterval() {}, document: {}, window: {}, console, localStorage };
+  const context = { setInterval() {}, document: { getElementById() { return null; } }, window: {}, console, localStorage };
   vm.runInNewContext(source, context);
   context.bot.setGame(game);
   return { bot: context.bot, data };
@@ -51,4 +51,27 @@ test('the later prestige ratio controls the actual ascension threshold', () => {
   const { bot } = setup(undefined, game);
   bot.setBestRate(10000); bot.setSetting('ascendRatio', 0.5); bot.checkAscend(); assert.equal(ascensions, 0);
   bot.setSetting('ascendRatio', 0.2); bot.checkAscend(); assert.equal(ascensions, 1);
+});
+
+
+test('wrinkler management can be disabled without stopping other automation', () => {
+  const w = { phase: 2, type: 0, hp: 10 };
+  const g = { ascensionMode: 0, shimmers: [], tickerL: { click() {} }, season: '', wrinklers: [w],
+    getWrinklersMax: () => 1, HasAchiev: () => false };
+  const { bot } = setup(undefined, g);
+  bot.setSetting('wrinklers', false); bot.popThings(); assert.equal(w.hp, 10);
+  bot.setSetting('wrinklers', true); bot.popThings(); assert.equal(w.hp, 9.25);
+});
+
+test('market thresholds control actual trades', () => {
+  let buys = 0, sells = 0;
+  const good = { id: 0, active: true, val: 70, mode: 0, stock: 1 };
+  const market = { goodsById: [good], getRestingVal: () => 100, buyGood: () => buys++, sellGood: () => sells++ };
+  const g = { Objects: { Bank: { minigameLoaded: true, level: 1, minigame: market } } };
+  const { bot } = setup(undefined, g);
+  // The market function only uses document.getElementById for optional controls.
+  bot.setSetting('marketBuy', 0.8); bot.setSetting('marketSell', 1.5);
+  bot.market(); assert.equal(buys, 1); assert.equal(sells, 0);
+  good.val = 130; bot.market(); assert.equal(sells, 0);
+  bot.setSetting('marketSell', 1.2); bot.market(); assert.equal(sells, 1);
 });
