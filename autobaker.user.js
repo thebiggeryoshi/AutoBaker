@@ -525,6 +525,10 @@
   const world = fn => { const w = safe(fn); return () => { if (!G.OnAscend && G.AscendTimer <= 0) w(); }; };
 
   function start() {
+    if (document.getElementById('ccbot')) {
+      console.warn('[AutoBaker] Another AutoBaker is already running; disable one version and reload.');
+      return;
+    }
     const style = document.createElement('style');
     style.textContent = `
       #ccbot{position:fixed;left:12px;bottom:12px;z-index:100000000;display:flex;align-items:center;gap:8px;
