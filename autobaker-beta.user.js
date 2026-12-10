@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AutoBaker Beta
 // @namespace    cc-autoplayer-beta
-// @version      2.2.1
+// @version      2.2.2
 // @description  Plays Cookie Clicker through normal game actions
 // @match        https://orteil.dashnet.org/cookieclicker/*
 // @grant        none
