@@ -25,16 +25,17 @@ function game() {
     lumpMatureAge: 5000, ascensionMode: 0, Has: () => false, HasAchiev: () => false,
     Upgrades: {}, UpgradesInStore: [], buffs: {}, hasBuff: () => false, fps: 30 };
 }
-test('ripe harvesting and lump bank preserve minigame unlock priority', () => {
+test('ripe harvesting, full garden first, then the lump bank', () => {
   const g = game(); let harvested = 0; g.clickLump = () => harvested++;
   const b = setup(g);
+  g.Objects.Farm.level = 9; g.Objects.Cursor.level = 0; g.lumps = 100;
   g.lumpT = Date.now() - 6000; b.lumps();
-  assert.equal(harvested, 0); assert.equal(g.Objects.Farm.level, 1);
+  assert.equal(harvested, 0); assert.equal(g.Objects.Cursor.level, 0); // bank preserved
   g.lumpT = Date.now() - 11000; b.lumps(); assert.equal(harvested, 1);
   g.Objects['Wizard tower'].level = 0; g.lumps = 1; b.lumps();
   assert.equal(g.Objects['Wizard tower'].level, 1);
-  g.Objects.Farm.level = 1; g.lumps = 102; b.lumps();
-  assert.equal(g.Objects.Farm.level, 2);
+  g.Objects.Farm.level = 1; g.lumps = 2; b.lumps();
+  assert.equal(g.Objects.Farm.level, 2); // Farm ignores the bank until level 9
 });
 test('refills only spend surplus and never interrupt prompts', () => {
   const g = game(); let clicks = 0; const b = setup(g);
